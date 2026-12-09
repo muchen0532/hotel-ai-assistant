@@ -38,3 +38,4 @@ go.work.sum
 /agent
 /backend/backend-python/venv
 /docs/soft-copyright
+/docs/.local
