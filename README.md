@@ -1,8 +1,8 @@
 # hotel-ai-assistant
 
-An AI-powered hotel service agent system with RAG, tool routing, and conversational UI.
+An AI-powered hotel concierge with RAG, tool routing, streaming chat, and human approval for service requests.
 
-面向酒店场景的 AI 智能服务系统，支持 RAG 检索增强、工具调用编排与对话式交互。
+酒店 AI 智能助手：支持酒店 FAQ、设施查询、餐厅与景点推荐、客房控制、送物与礼宾服务，以及人工确认（HITL）、挂起恢复和多轮对话。
 
 ---
 
@@ -14,7 +14,7 @@ It supports users in obtaining restaurant recommendations, attraction informatio
 System Integration:
 - Enhanced generation of RAG retrieval based on Qdrant
 - Intent recognition and tool routing (FAQ / facilities / restaurants / attractions / guest room control / delivery / concierge)
-- Two interchangeable backends sharing the same frontend; one can be activated as needed
+- Java, Python, and Go backends share the Vue frontend; start one backend at a time
 - Rich interactive frontend using Vue 3 + TypeScript
 
 ---
@@ -25,7 +25,7 @@ Hotel AI Assistant 是面向酒店服务场景的 AI 对话系统。
 系统融合：
 - 基于 Qdrant 的 RAG 检索增强生成
 - 意图识别与工具路由（FAQ / 设施 / 餐厅 / 景点 / 客控 / 送物 / 礼宾）
-- 两套可互换后端，共用同一前端，按需启动其中一套
+- Java、Python、Go 三套后端共用 Vue 前端，按需启动其中一套
 - Vue 3 + TypeScript 富交互前端
 
 ---
@@ -52,17 +52,20 @@ Hotel AI Assistant 是面向酒店服务场景的 AI 对话系统。
 
 ---
 
-## 🔀 Dual Backend / 双后端架构
+### Backend C — Go / Go 后端（CloudWeGo Eino）
+- Eino graph, net/http SSE, PostgreSQL, Qdrant, and OpenAI-compatible model endpoints
+- [Go setup and API verification / Go 后端启动与验证](backend/backend-go/README.md)
 
-Both backends listen on the same port (`:8080`) and have identical interface paths. Only one of them needs to be started, and no changes are required to the frontend.
-两套后端监听同一端口（`:8080`），接口路径完全一致，按需启动其中一套即可，前端无需任何改动。
+## 🔀 Backend Options / 后端架构
 
-| | backend-java | backend-python |
-|---|---|---|
-| 框架 | Spring Boot + LangChain4j | FastAPI + LangGraph |
-| 流式 SSE | ✅ | ✅ |
-| Human-in-the-loop | ❌ | ✅ |
-| 对话持久化 | 自建 chat_messages 表 | LangGraph Checkpointer |
+All backends can serve the existing Vue frontend on port `8080`. Start one at a time. The Go backend implements the Python approval API; it does not read LangGraph's existing checkpoints.
+
+| Capability | Java | Python | Go |
+|---|---|---|---|
+| Orchestration | LangChain4j | LangGraph | CloudWeGo Eino |
+| SSE | Yes | Yes | Yes |
+| Human approval, pause and resume | No | Yes | Yes |
+| Conversation persistence | `chat_messages` | LangGraph checkpoints | PostgreSQL `go_chat_state` |
 
 
 
@@ -102,7 +105,7 @@ Node 1: Intent Classification（意图识别）
    │
    ├─ 操作类（客控 / 送物 / 礼宾）
    │      │
-   │      ▼  [仅 Python 版]
+   │      ▼  [Python / Go]
    │   Human-in-the-loop（interrupt 挂起 · 等待确认）
    │      │
    ▼      ▼
@@ -111,11 +114,11 @@ Node 2: Tool Execution（工具执行）
    设施 → PostgreSQL
    餐厅 → Qdrant + PostgreSQL + Rerank
    景点 → Qdrant RAG + PostgreSQL + Rerank
-   客控 / 送物 / 礼宾 → API（对接）
+   客控 / 送物 / 礼宾 → 本地操作适配器（未接真实酒店系统）
    │
    ▼
 Node 3: Response Generation（回复生成）
-   操作类 → 模板回复（确认 + 预计时间）
+   操作类 → 确认 / 拒绝模板
    查询类 → LLM 结合 tool_results 生成
 ```
 
