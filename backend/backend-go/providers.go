@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 )
+
+var errChatNotConfigured = errors.New("chat provider credential is not configured")
 
 type providers struct {
 	http                                       *http.Client
@@ -47,7 +50,7 @@ func (p providers) post(ctx context.Context, endpoint, key, header string, body,
 
 func (p providers) Chat(ctx context.Context, messages []message) (string, error) {
 	if p.chatKey == "" {
-		return "", fmt.Errorf("chat provider credential is not configured")
+		return "", errChatNotConfigured
 	}
 	var resp struct{ Choices []struct{ Message message } }
 	err := p.post(ctx, strings.TrimRight(p.chatURL, "/")+"/chat/completions", p.chatKey, "Authorization",

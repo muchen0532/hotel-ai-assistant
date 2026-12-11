@@ -21,6 +21,21 @@ Go implementation of the hotel's Python/LangGraph workflow. The existing Vue fro
 Chat responses are emitted as SSE after generation, as in the Python adapter. Graph progress and approval interrupts are streamed during the workflow. Conversation turns and pending approvals are stored in PostgreSQL; a fresh Go process can resume a Go-created approval. This does not migrate in-flight Python sessions.
 Clients that already supply the Java API's optional `history` field may continue doing so; clients that omit it use the persisted Go conversation.
 
+## General Q&A / 常识问答
+
+General questions use the chat model without hotel tools or approval. Recognized factual questions such as “天上有几个太阳” reach the answer model directly. If no chat model is configured, the UI explains that general Q&A is not enabled; hotel FAQ answers can still be served from PostgreSQL.
+
+For local development, start Ollama with an already installed model and point the Go backend at its [OpenAI-compatible endpoint](https://docs.ollama.com/api/openai-compatibility):
+
+```powershell
+$env:DEEPSEEK_BASE_URL = 'http://127.0.0.1:11434/v1'
+$env:DEEPSEEK_MODEL = 'gemma3:4b'
+$env:DEEPSEEK_API_KEY = 'ollama'
+go run .
+```
+
+The `ollama` value is a local placeholder, not a hosted API credential.
+
 ## Approval workflow / 人工确认
 
 1. Send a guest message to `POST /api/chat/stream`. An action emits an `interrupt`; it has **not** called the action adapter yet.

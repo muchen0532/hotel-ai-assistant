@@ -23,7 +23,11 @@ type slots struct {
 }
 
 func (s slots) requiresApproval() bool {
-	return s.Intent == "room_control" || s.Intent == "delivery" || s.Intent == "concierge"
+	return isActionIntent(s.Intent)
+}
+
+func isActionIntent(intent string) bool {
+	return intent == "room_control" || intent == "delivery" || intent == "concierge"
 }
 
 type message struct {
@@ -60,28 +64,31 @@ var rules = []rule{
 	match("家庭|孩子|亲子|family.friendly|kids|children", "restaurant", "family"),
 	match("吃什么|哪里吃|餐厅|饭店|用餐|晚餐|午餐|晚饭|restaurant|dinner|lunch|eat|food|dining|meal", "restaurant", ""),
 	match("文化|博物馆|寺庙|神社|古迹|museum|temple|shrine|castle|monument|culture", "attractions", "culture"),
-	match("公园|自然|海边|山|户外|nature|park|beach|mountain|outdoor", "attractions", "nature"),
+	match("公园|自然景点|海边|爬山|登山|户外|nature|park|beach|mountain|outdoor", "attractions", "nature"),
 	match("购物|商场|买东西|shop|market|mall", "attractions", "shopping"),
 	match("滑雪|冲浪|运动|探险|surf|ski|dive|kayak|adventure|sport", "attractions", "sport"),
 	match("附近有什么|附近玩|去哪玩|周边|景点|旅游|attract|nearby|sightsee|visit|tourism", "attractions", ""),
-	match("空调|温度|冷|热|太冷|太热|制冷|制热|air.?con|ac|hvac", "room_control", "ac"),
-	match("开灯|关灯|灯光|亮一点|暗一点|调亮|调暗|light|lamp|brightness", "room_control", "light"),
-	match("窗帘|拉开窗帘|关窗帘|打开窗帘|遮光|curtain|blind|drape", "room_control", "curtain"),
+	match(`空调|房间.{0,6}(太冷|太热)|(?:(?:调高|调低|提高|降低).{0,4}温度)|\b(?:air[ -]?con(?:dition(?:er|ing))?|a\.?c\.?|hvac|thermostat)\b`, "room_control", "ac"),
+	match(`开灯|关灯|亮一点|暗一点|调亮|调暗|灯光太[亮暗]|\b(?:turn|switch|dim|brighten|lower).{0,24}\b(?:lights?|lamps?|brightness)\b`, "room_control", "light"),
+	match(`窗帘|\b(?:open|close|draw|adjust|lower|raise).{0,24}\b(?:curtains?|blinds?|drapes?)\b`, "room_control", "curtain"),
 	match("勿扰|不要打扫|do.not.disturb|dnd", "room_control", "dnd"),
 	match("打扫|清理房间|整理房间|收拾一下|clean.?up|housekeep|make.up.room", "room_control", "housekeeping"),
-	match("电视|频道|换台|中央|cctv|音量|tv|television|channel|volume", "room_control", "tv"),
+	match(`开电视|关电视|电视机|换台|调音量|\b(?:turn|switch|change|adjust|mute).{0,24}\b(?:tv|television|channel|volume)\b`, "room_control", "tv"),
 	match("送.*毛巾|拿.*毛巾|要.*毛巾|提供.*毛巾|毛巾|浴巾|towel|bath.?towel", "delivery", "towel"),
 	match("牙刷|牙膏|洗漱|洗漱用品|toothbrush|toothpaste|shampoo|toiletries|amenities", "delivery", "toiletries"),
 	match("枕头|被子|毯子|毛毯|床单|被褥|pillow|blanket|quilt|bedding", "delivery", "bedding"),
-	match("水|矿泉水|饮用水|瓶装水|mineral.?water", "delivery", "water"),
-	match("熨斗|熨衣|熨衣板|熨烫|iron|ironing.?board", "delivery", "iron"),
+	match(`矿泉水|饮用水|瓶装水|(?:送|拿|要|来).{0,8}(?:瓶水|杯水|点水)|\b(?:bottled|mineral|drinking) water\b|\b(?:bring|send|deliver).{0,24}\bwater\b`, "delivery", "water"),
+	match(`熨斗|熨衣|熨衣板|熨烫|\b(?:bring|need|send).{0,18}\biron\b|\bironing[ -]?board\b`, "delivery", "iron"),
 	match("婴儿床|加床|儿童床|crib|baby.?bed|extra.?bed", "delivery", "extra_bed"),
 	match("送餐|客房服务|客房餐|room.?service|deliver|send.?up", "delivery", "room_service"),
-	match("叫醒|闹钟|明早叫我|叫我起床|晨叫|wake.?up|alarm|call", "concierge", "wakeup"),
-	match("接机|送机|接送|打车|网约车|叫车|去机场|taxi|cab|car|transfer", "concierge", "transport"),
+	match(`叫醒|闹钟|明早叫我|叫我起床|晨叫|\bwake[ -]?up\b|\bset.{0,16}\balarm\b`, "concierge", "wakeup"),
+	match(`接机|送机|接送|打车|网约车|叫车|去机场|\b(?:taxi|cab|airport transfer)\b|\b(?:book|call|order|arrange).{0,16}\bcar\b`, "concierge", "transport"),
 	match("行李|寄存|存包|取行李|luggage|baggage", "concierge", "luggage"),
 	match("门票|景区票|订票|预订门票|tour|ticket|excursion", "concierge", "tour_booking"),
 }
+
+var explanatoryQuestion = regexp.MustCompile(`(?i)为什么|什么是|是什么|什么原理|怎么形成|有几个|\b(?:why|what is|what are|who is|how many)\b|\bhow\b.{0,64}\bwork(?:s)?\b`)
+var hotelContext = regexp.MustCompile(`(?i)酒店|客房|房间|前台|附近|周边|\b(?:hotel|room|front desk|nearby)\b`)
 var prices = []*regexp.Regexp{
 	regexp.MustCompile("(?i)便宜|实惠|省钱|平价|不贵|便宜点|cheap|budget|affordable"),
 	regexp.MustCompile("(?i)中档|适中|一般|还行|差不多|mid.?range|moderate"),
@@ -89,8 +96,9 @@ var prices = []*regexp.Regexp{
 }
 
 func classify(ctx context.Context, llm chatModel, msg string) slots {
+	explanation := explanatoryQuestion.MatchString(msg)
 	for _, r := range rules {
-		if !r.pattern.MatchString(msg) {
+		if !r.pattern.MatchString(msg) || (explanation && isActionIntent(r.intent)) {
 			continue
 		}
 		s := slots{Intent: r.intent}
@@ -118,12 +126,18 @@ func classify(ctx context.Context, llm chatModel, msg string) slots {
 		}
 		return s
 	}
+	if explanation && !hotelContext.MatchString(msg) {
+		return slots{Intent: "general"}
+	}
 	raw, err := llm.Chat(ctx, []message{{"user", strings.ReplaceAll(classifyPrompt, "{message}", msg)}})
 	if err == nil {
 		var s slots
 		if json.Unmarshal([]byte(strings.TrimSpace(strings.NewReplacer("```json", "", "```", "").Replace(raw))), &s) == nil {
 			switch s.Intent {
 			case "faq", "facilities", "restaurant", "attractions", "room_control", "delivery", "concierge", "general":
+				if explanation && s.requiresApproval() {
+					return slots{Intent: "general"}
+				}
 				return s
 			}
 		}

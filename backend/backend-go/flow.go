@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -102,9 +103,12 @@ func buildFlow(ctx context.Context, llm chatModel, search retriever) (pipeline, 
 	}); err != nil {
 		return nil, err
 	}
-	if err := branch("classify", []string{"human_review", "execute_tools"}, func(r *execution) string {
+	if err := branch("classify", []string{"human_review", "execute_tools", "generate"}, func(r *execution) string {
 		if r.State.NeedsApproval {
 			return "human_review"
+		}
+		if r.State.Intent == "general" {
+			return "generate"
 		}
 		return "execute_tools"
 	}); err != nil {
@@ -163,6 +167,9 @@ func generate(ctx context.Context, r *execution, llm chatModel) error {
 		default:
 			system := fmt.Sprintf("You are %s's hotel concierge. Hotel location: %s. Guest: %s. Room: %s. Reply in locale %s, normally in at most three sentences. Use supplied tool results; do not invent hotel facts or disclose internal tool names.",
 				x.HotelName, x.HotelLocation, x.GuestName, x.Room, x.HotelLocale)
+			if s.Intent == "general" {
+				system = "Answer common-knowledge and conversational questions directly and concisely in the language the guest uses. Do not invent hotel-specific or real-time information, and do not claim to have performed an operation."
+			}
 			if len(x.Results) > 0 {
 				b, err := json.Marshal(x.Results)
 				if err != nil {
@@ -175,8 +182,7 @@ func generate(ctx context.Context, r *execution, llm chatModel) error {
 			messages = append(messages, message{"user", x.UserMessage})
 			reply, err := llm.Chat(ctx, messages)
 			if err != nil || strings.TrimSpace(reply) == "" {
-				slog.Warn("reply generation unavailable")
-				reply = "非常抱歉，系统暂时遇到问题，请稍后再试或联系前台。"
+				reply = fallbackReply(x, err)
 			}
 			x.Response = reply
 		}
@@ -185,4 +191,23 @@ func generate(ctx context.Context, r *execution, llm chatModel) error {
 	x.History = x.History[max(0, len(x.History)-20):]
 	x.Trace = x.Meta.Trace
 	return nil
+}
+
+func fallbackReply(x *state, err error) string {
+	if x.Intent == "faq" && len(x.Results) > 0 {
+		if answer := str(x.Results[0], "answer"); answer != "" {
+			return answer
+		}
+	}
+	if errors.Is(err, errChatNotConfigured) {
+		if strings.HasPrefix(strings.ToLower(x.HotelLocale), "en") {
+			return "General Q&A is not enabled. You can still ask about hotel information or request a guest service."
+		}
+		return "常识问答暂未启用。您仍可查询酒店信息或发起客房服务请求。"
+	}
+	slog.Warn("reply generation unavailable", "intent", x.Intent)
+	if strings.HasPrefix(strings.ToLower(x.HotelLocale), "en") {
+		return "I cannot answer that right now. Please try again shortly."
+	}
+	return "暂时无法回答这个问题，请稍后再试。"
 }
