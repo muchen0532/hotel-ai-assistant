@@ -1,4 +1,4 @@
-import { ref, watch, nextTick } from 'vue'
+import { ref, watch } from 'vue'
 import type { Ref } from 'vue'
 
 /**
@@ -9,13 +9,18 @@ export function useAutoScroll(triggerRef: Ref<unknown>) {
   const containerRef = ref<HTMLElement | null>(null)
   const isAutoScrollEnabled = ref(true)
 
-  function scrollToBottom(smooth = true) {
+  function resumeAutoScroll() {
+    isAutoScrollEnabled.value = true
+  }
+
+  function followLatest() {
     const el = containerRef.value
-    if (!el) return
-    el.scrollTo({
-      top: el.scrollHeight,
-      behavior: smooth ? 'smooth' : 'instant',
-    })
+    if (el) el.scrollTop = el.scrollHeight
+  }
+
+  function scrollToBottom() {
+    resumeAutoScroll()
+    followLatest()
   }
 
   function onScroll() {
@@ -28,13 +33,11 @@ export function useAutoScroll(triggerRef: Ref<unknown>) {
 
   watch(
     triggerRef,
-    async () => {
-      if (!isAutoScrollEnabled.value) return
-      await nextTick()
-      scrollToBottom(false)
+    () => {
+      if (isAutoScrollEnabled.value) followLatest()
     },
-    { deep: true }
+    { deep: true, flush: 'post' }
   )
 
-  return { containerRef, onScroll, scrollToBottom, isAutoScrollEnabled }
+  return { containerRef, onScroll, scrollToBottom, resumeAutoScroll, isAutoScrollEnabled }
 }
