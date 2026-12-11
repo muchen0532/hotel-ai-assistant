@@ -14,6 +14,7 @@ import (
 type state struct {
 	slots
 	SessionID     string      `json:"session_id"`
+	OperationID   string      `json:"operation_id,omitempty"`
 	HotelID       string      `json:"hotel_id"`
 	HotelName     string      `json:"hotel_name"`
 	HotelLocation string      `json:"hotel_location"`

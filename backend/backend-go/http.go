@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
 )
 
@@ -20,7 +22,10 @@ type chatRequest struct {
 	SessionID string `json:"session_id"`
 	HotelID   string `json:"hotel_id"`
 	Message   string `json:"message"`
+	RequestID string `json:"request_id"`
 }
+
+var operationIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,80}$`)
 
 func (s server) handler() http.Handler {
 	mux := http.NewServeMux()
@@ -38,10 +43,12 @@ func (s server) handler() http.Handler {
 	mux.HandleFunc("POST /api/chat/approve", s.approve)
 	mux.HandleFunc("GET /api/session/pending/{id}", s.status)
 	mux.HandleFunc("GET /api/session/{id}", s.status)
+	mux.HandleFunc("GET /api/session/{id}/operations/{op}", s.operation)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		w.Header().Set("Access-Control-Expose-Headers", "X-Operation-ID")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(204)
 			return
@@ -130,6 +137,10 @@ func (s server) chat(w http.ResponseWriter, r *http.Request) {
 		problem(w, 422, "session_id, hotel_id and message are required")
 		return
 	}
+	if req.RequestID != "" && !operationIDPattern.MatchString(req.RequestID) {
+		problem(w, 422, "Invalid request_id")
+		return
+	}
 	f, ok := w.(http.Flusher)
 	if !ok {
 		problem(w, 500, "Streaming unavailable")
@@ -150,6 +161,25 @@ func (s server) chat(w http.ResponseWriter, r *http.Request) {
 		problem(w, 401, "Session does not belong to this hotel")
 		return
 	}
+	if req.RequestID != "" {
+		saved, err := readOperation(ctx, tx, req.SessionID, req.RequestID)
+		switch {
+		case err == nil:
+			if saved.UserMessage != req.Message {
+				problem(w, 409, "request_id already used for a different message")
+				return
+			}
+			if err := tx.Commit(ctx); err != nil {
+				internal(w, err)
+				return
+			}
+			emitTurn(saved, eventStream(w, f, saved.OperationID))
+			return
+		case !isMissing(err):
+			internal(w, err)
+			return
+		}
+	}
 	previous, err := readState(ctx, tx, req.SessionID)
 	if err != nil && !isMissing(err) {
 		internal(w, err)
@@ -159,20 +189,9 @@ func (s server) chat(w http.ResponseWriter, r *http.Request) {
 		problem(w, 409, "This session has a pending approval")
 		return
 	}
-	x := state{SessionID: req.SessionID, HotelID: g.Hotel, HotelName: g.HotelName, HotelLocation: g.Location, HotelLocale: g.Locale,
+	x := state{SessionID: req.SessionID, OperationID: fallback(req.RequestID, rand.Text()), HotelID: g.Hotel, HotelName: g.HotelName, HotelLocation: g.Location, HotelLocale: g.Locale,
 		HotelChips: g.Chips, GuestName: g.Name, Room: g.Room, UserMessage: req.Message, History: previous.History}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("X-Accel-Buffering", "no")
-	send := func(payload object) {
-		data, err := json.Marshal(payload)
-		if err != nil {
-			return
-		}
-		if _, err = fmt.Fprintf(w, "data: %s\n\n", data); err == nil {
-			f.Flush()
-		}
-	}
+	send := eventStream(w, f, x.OperationID)
 	run, err := s.flow.Invoke(ctx, &execution{State: x, Guest: g, Tx: tx, Trace: func(label, status string) {
 		switch label {
 		case "classify", "execute_tools", "generate":
@@ -187,7 +206,7 @@ func (s server) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
-			slog.Error("chat turn failed", "error", err)
+			slog.Error("chat turn failed", "operation_id", x.OperationID, "error", err)
 		}
 		send(object{"type": "error", "error": "Chat turn did not complete. Please check its status."})
 		return
@@ -195,11 +214,29 @@ func (s server) chat(w http.ResponseWriter, r *http.Request) {
 	emitTurn(run.State, send)
 }
 
+func eventStream(w http.ResponseWriter, f http.Flusher, op string) func(object) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	if op != "" {
+		w.Header().Set("X-Operation-ID", op)
+	}
+	return func(payload object) {
+		data, err := json.Marshal(payload)
+		if err != nil {
+			return
+		}
+		if _, err = fmt.Fprintf(w, "data: %s\n\n", data); err == nil {
+			f.Flush()
+		}
+	}
+}
+
 func emitTurn(x state, send func(object)) {
 	if x.Pending {
 		send(object{"type": "interrupt", "data": object{
 			"intent": x.Intent, "room_number": x.Room, "action": fallback(x.RoomAction, fallback(x.Item, x.Service)),
-			"detail": fallback(x.RoomValue, x.Detail), "message": "请确认是否执行该操作",
+			"detail": fallback(x.RoomValue, x.Detail), "message": "请确认是否执行该操作", "operation_id": x.OperationID,
 		}})
 		return
 	}
@@ -218,8 +255,9 @@ func emitTurn(x state, send func(object)) {
 
 func (s server) approve(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ID       string `json:"thread_id"`
-		Approved *bool  `json:"approved"`
+		ID          string `json:"thread_id"`
+		Approved    *bool  `json:"approved"`
+		OperationID string `json:"operation_id"`
 	}
 	if !decode(w, r, &req) {
 		return
@@ -244,6 +282,29 @@ func (s server) approve(w http.ResponseWriter, r *http.Request) {
 		internal(w, err)
 		return
 	}
+	if req.OperationID != "" {
+		saved, err := readOperation(ctx, tx, req.ID, req.OperationID)
+		if isMissing(err) {
+			problem(w, 404, "Operation not found")
+			return
+		}
+		if err != nil {
+			internal(w, err)
+			return
+		}
+		if !saved.Pending && saved.Approved != nil && *saved.Approved == *req.Approved {
+			if err := tx.Commit(ctx); err != nil {
+				internal(w, err)
+				return
+			}
+			sendApproval(w, saved)
+			return
+		}
+		if !saved.Pending || x.OperationID != req.OperationID {
+			problem(w, 409, "Operation does not match pending approval")
+			return
+		}
+	}
 	if !x.Pending {
 		problem(w, 400, "No pending approval for this session")
 		return
@@ -253,20 +314,45 @@ func (s server) approve(w http.ResponseWriter, r *http.Request) {
 		err = writeState(ctx, tx, run.State)
 	}
 	if err == nil {
+		err = recordAction(ctx, tx, run.State)
+	}
+	if err == nil {
 		err = tx.Commit(ctx)
 	}
 	if err != nil {
 		internal(w, err)
 		return
 	}
-	reply(w, 200, object{"session_id": req.ID, "approved": *req.Approved,
-		"response_text": run.State.Response, "response_meta": run.State.Meta})
+	sendApproval(w, run.State)
+}
+
+func sendApproval(w http.ResponseWriter, x state) {
+	reply(w, 200, object{"session_id": x.SessionID, "operation_id": x.OperationID, "approved": x.Approved,
+		"response_text": x.Response, "response_meta": x.Meta})
+}
+
+func (s server) operation(w http.ResponseWriter, r *http.Request) {
+	x, err := readOperation(r.Context(), s.store.db, r.PathValue("id"), r.PathValue("op"))
+	if isMissing(err) {
+		problem(w, 404, "Operation not found")
+		return
+	}
+	if err != nil {
+		internal(w, err)
+		return
+	}
+	status := "completed"
+	if x.Pending {
+		status = "pending"
+	}
+	reply(w, 200, object{"operation_id": x.OperationID, "status": status, "approved": x.Approved,
+		"response_text": x.Response, "response_meta": x.Meta})
 }
 
 func (s server) status(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	ctx := r.Context()
-	x, err := readState(ctx, s.store.db, id)
+	x, err := readActiveState(ctx, s.store.db, id)
 	if isMissing(err) {
 		problem(w, 404, "Session not found")
 		return

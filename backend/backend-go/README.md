@@ -26,7 +26,14 @@ Chat responses are emitted as SSE after generation, as in the Python adapter. Gr
 2. The reviewer sends `POST /api/chat/approve` with `{"thread_id":"<session_id>","approved":true}` (or `false` to reject).
 3. The unchanged Vue client polls `GET /api/session/pending/<session_id>` until it receives `completed`.
 
-The approval API retains the Python demonstration contract, not a production staff authentication boundary. Keep it on a trusted development network. Room control, delivery, and concierge actions use local demonstration adapters like the Python code: approval does not operate devices, dispatch hotel staff, or schedule real services. External action persistence, operation IDs, idempotency, and fault-injection experiments are separate from the migration.
+The approval API retains the Python demonstration contract, not a production staff authentication boundary. Keep it on a trusted development network. Room control, delivery, and concierge actions use local demonstration adapters like the Python code: approval does not operate devices, dispatch hotel staff, or schedule real services.
+
+## Optional recovery API / 幂等与断线恢复
+
+- Send a stable `request_id` in the chat body. Reuse it only for retries of the same user operation. A new user action needs a new ID even if its text is identical. Different content with a reused ID returns HTTP 409.
+- Use the operation ID (also returned in `X-Operation-ID` or an approval interrupt) with `GET /api/session/{id}/operations/{op}` after reconnecting. A missing record is not proof of failure while the initial request is still running.
+- Specify `operation_id` when posting an approval to bind it to the intended request. Reposting the same decision returns the saved result. Legacy clients without operation IDs still work but do not get request-level deduplication or protection against an approval for an older operation being applied to the session's current pending turn.
+- Approved local actions and their result commit together in PostgreSQL. This is a local action ledger, not a guarantee about an external work-order or room-control system. The tests replay a lost-response scenario; no fault-injection endpoints are exposed.
 
 ## Tests
 

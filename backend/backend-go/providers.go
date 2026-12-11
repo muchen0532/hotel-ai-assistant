@@ -46,6 +46,9 @@ func (p providers) post(ctx context.Context, endpoint, key, header string, body,
 }
 
 func (p providers) Chat(ctx context.Context, messages []message) (string, error) {
+	if p.chatKey == "" {
+		return "", fmt.Errorf("chat provider credential is not configured")
+	}
 	var resp struct{ Choices []struct{ Message message } }
 	err := p.post(ctx, strings.TrimRight(p.chatURL, "/")+"/chat/completions", p.chatKey, "Authorization",
 		object{"model": p.chatModel, "messages": messages, "temperature": 0.3}, &resp)
@@ -63,6 +66,9 @@ type retriever interface {
 }
 
 func (p providers) Names(ctx context.Context, hotel, query, kind string) ([]string, error) {
+	if p.embeddingKey == "" {
+		return nil, fmt.Errorf("embedding provider credential is not configured")
+	}
 	var embedding struct {
 		Data []struct{ Embedding []float32 }
 	}

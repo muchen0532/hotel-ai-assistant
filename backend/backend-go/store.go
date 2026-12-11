@@ -28,6 +28,21 @@ CREATE TABLE IF NOT EXISTS go_chat_state (
  session_id uuid PRIMARY KEY REFERENCES guest_sessions(id) ON DELETE CASCADE,
  state jsonb NOT NULL
 );
+CREATE TABLE IF NOT EXISTS go_operations (
+ session_id uuid NOT NULL REFERENCES guest_sessions(id) ON DELETE CASCADE,
+ operation_id text NOT NULL,
+ state jsonb NOT NULL,
+ PRIMARY KEY (session_id,operation_id)
+);
+CREATE TABLE IF NOT EXISTS go_action_records (
+ session_id uuid NOT NULL,
+ operation_id text NOT NULL,
+ kind text NOT NULL,
+ payload jsonb NOT NULL,
+ recorded_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (session_id,operation_id),
+ FOREIGN KEY (session_id,operation_id) REFERENCES go_operations ON DELETE CASCADE
+);
 `
 
 func (s store) login(ctx context.Context, code, room, name string) (string, json.RawMessage, error) {
@@ -87,9 +102,38 @@ func readState(ctx context.Context, q querier, id string) (state, error) {
 	return x, err
 }
 
+func readActiveState(ctx context.Context, q querier, id string) (state, error) {
+	var x state
+	err := q.QueryRow(ctx, `SELECT s.state FROM go_chat_state s JOIN guest_sessions g ON g.id=s.session_id
+ WHERE s.session_id::text=$1 AND g.is_active AND g.expires_at>now()`, id).Scan(&x)
+	return x, err
+}
+
 func writeState(ctx context.Context, tx pgx.Tx, x state) error {
 	_, err := tx.Exec(ctx, `INSERT INTO go_chat_state(session_id,state) VALUES($1::uuid,$2)
  ON CONFLICT(session_id) DO UPDATE SET state=excluded.state`, x.SessionID, x)
+	if err != nil || x.OperationID == "" {
+		return err
+	}
+	x.History = nil
+	_, err = tx.Exec(ctx, `INSERT INTO go_operations(session_id,operation_id,state) VALUES($1::uuid,$2,$3)
+ ON CONFLICT(session_id,operation_id) DO UPDATE SET state=excluded.state`, x.SessionID, x.OperationID, x)
+	return err
+}
+
+func readOperation(ctx context.Context, q querier, id, op string) (state, error) {
+	var x state
+	err := q.QueryRow(ctx, `SELECT o.state FROM go_operations o JOIN guest_sessions g ON g.id=o.session_id
+ WHERE o.session_id::text=$1 AND o.operation_id=$2 AND g.is_active AND g.expires_at>now()`, id, op).Scan(&x)
+	return x, err
+}
+
+func recordAction(ctx context.Context, tx pgx.Tx, x state) error {
+	if x.OperationID == "" || x.Approved == nil || !*x.Approved || !x.NeedsApproval || len(x.Results) != 1 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO go_action_records(session_id,operation_id,kind,payload)
+ VALUES($1::uuid,$2,$3,$4)`, x.SessionID, x.OperationID, x.Intent, x.Results[0])
 	return err
 }
 

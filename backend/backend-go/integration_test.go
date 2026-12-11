@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +12,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+type lostReply struct{ *httptest.ResponseRecorder }
+
+func (lostReply) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 
 // Run against a disposable database initialized with db/postgres_schema.sql and postgres_data.sql.
 func TestPostgresHTTPContract(t *testing.T) {
@@ -117,6 +122,38 @@ func TestPostgresHTTPContract(t *testing.T) {
 		}
 		req("POST", "/api/chat/approve", object{"thread_id": session, "approved": approved}, 400)
 	}
+	// Discard the first approval response, reconnect to a new backend, and replay.
+	for _, op := range []string{"guest-press-a", "guest-press-b"} {
+		body := object{"session_id": other, "hotel_id": "nexstay", "message": "送条毛巾", "request_id": op}
+		for range 2 {
+			out := req("POST", "/api/chat/stream", body, 200)
+			if !strings.Contains(out, `"type":"interrupt"`) {
+				t.Fatal(out)
+			}
+		}
+		approval := object{"thread_id": other, "approved": true, "operation_id": op}
+		b, _ := json.Marshal(approval)
+		discard := lostReply{httptest.NewRecorder()}
+		h.ServeHTTP(discard, httptest.NewRequest("POST", "/api/chat/approve", strings.NewReader(string(b))))
+		if discard.Code != 200 || discard.Body.Len() != 0 {
+			t.Fatalf("response-loss setup failed: %+v", discard)
+		}
+		h = restart()
+		req("POST", "/api/chat/approve", approval, 200)
+		if out := req("POST", "/api/chat/stream", body, 200); !strings.Contains(out, `"type":"done"`) {
+			t.Fatal(out)
+		}
+		if out := req("GET", "/api/session/"+other+"/operations/"+op, nil, 200); !strings.Contains(out, `"status":"completed"`) {
+			t.Fatal(out)
+		}
+		body["message"] = "送瓶水"
+		req("POST", "/api/chat/stream", body, 409)
+	}
+	var count int
+	if err := db.QueryRow(ctx, "SELECT count(*) FROM go_action_records WHERE session_id::text=$1", other).Scan(&count); err != nil || count != 2 {
+		t.Fatalf("work-order records: got %d, want 2, error %v", count, err)
+	}
+	req("GET", "/api/session/"+session+"/operations/guest-press-a", nil, 404)
 	req("POST", "/api/session/logout", object{"session_id": session}, 200)
 	chat(session, "你好", 401)
 }
