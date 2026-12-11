@@ -4,8 +4,6 @@ An AI-powered hotel concierge with RAG, tool routing, streaming chat, and human 
 
 酒店 AI 智能助手：支持酒店 FAQ、设施查询、餐厅与景点推荐、客房控制、送物与礼宾服务，以及人工确认（HITL）、挂起恢复和多轮对话。
 
-这个酒店 AI Agent（酒店智能体）面向智慧酒店自助服务，以酒店电视大屏等客房终端为应用场景，提供客房问答与智能礼宾服务演示。
-
 ---
 
 ## 🌟 Project Overview / 项目概览
