@@ -19,6 +19,7 @@ Go implementation of the hotel's Python/LangGraph workflow. The existing Vue fro
 | `QDRANT_URL`, `QDRANT_API_KEY` | Optional HTTP URL and API key; URL defaults to `http://localhost:6333` (or uses `QDRANT_HOST`) |
 
 Chat responses are emitted as SSE after generation, as in the Python adapter. Graph progress and approval interrupts are streamed during the workflow. Conversation turns and pending approvals are stored in PostgreSQL; a fresh Go process can resume a Go-created approval. This does not migrate in-flight Python sessions.
+Clients that already supply the Java API's optional `history` field may continue doing so; clients that omit it use the persisted Go conversation.
 
 ## Approval workflow / 人工确认
 

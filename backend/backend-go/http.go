@@ -19,10 +19,11 @@ type server struct {
 }
 
 type chatRequest struct {
-	SessionID string `json:"session_id"`
-	HotelID   string `json:"hotel_id"`
-	Message   string `json:"message"`
-	RequestID string `json:"request_id"`
+	SessionID string    `json:"session_id"`
+	HotelID   string    `json:"hotel_id"`
+	Message   string    `json:"message"`
+	RequestID string    `json:"request_id"`
+	History   []message `json:"history"`
 }
 
 var operationIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,80}$`)
@@ -141,6 +142,12 @@ func (s server) chat(w http.ResponseWriter, r *http.Request) {
 		problem(w, 422, "Invalid request_id")
 		return
 	}
+	for _, m := range req.History {
+		if m.Role != "user" && m.Role != "assistant" {
+			problem(w, 422, "Invalid history role")
+			return
+		}
+	}
 	f, ok := w.(http.Flusher)
 	if !ok {
 		problem(w, 500, "Streaming unavailable")
@@ -189,8 +196,12 @@ func (s server) chat(w http.ResponseWriter, r *http.Request) {
 		problem(w, 409, "This session has a pending approval")
 		return
 	}
+	history := previous.History
+	if len(req.History) > 0 {
+		history = req.History[max(0, len(req.History)-20):]
+	}
 	x := state{SessionID: req.SessionID, OperationID: fallback(req.RequestID, rand.Text()), HotelID: g.Hotel, HotelName: g.HotelName, HotelLocation: g.Location, HotelLocale: g.Locale,
-		HotelChips: g.Chips, GuestName: g.Name, Room: g.Room, UserMessage: req.Message, History: previous.History}
+		HotelChips: g.Chips, GuestName: g.Name, Room: g.Room, UserMessage: req.Message, History: history}
 	send := eventStream(w, f, x.OperationID)
 	run, err := s.flow.Invoke(ctx, &execution{State: x, Guest: g, Tx: tx, Trace: func(label, status string) {
 		switch label {

@@ -97,6 +97,11 @@ func TestPostgresHTTPContract(t *testing.T) {
 	if strings.Join(searches, ",") != "nexstay/restaurant,nexstay/attraction" {
 		t.Fatalf("RAG not routed: %v", searches)
 	}
+	req("POST", "/api/chat/stream", object{"session_id": session, "hotel_id": "nexstay", "message": "继续",
+		"history": []message{{Role: "user", Content: "Prior Java client message"}}}, 200)
+	if out := req("GET", "/api/session/"+session, nil, 200); !strings.Contains(out, "Prior Java client message") {
+		t.Fatal(out)
+	}
 	for i, action := range []string{"送条毛巾", "关窗帘", "寄存行李"} {
 		paused := chat(session, action, 200)
 		if !strings.Contains(paused, `"type":"interrupt"`) || strings.Contains(paused, `"type":"done"`) {
