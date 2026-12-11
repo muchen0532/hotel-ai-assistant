@@ -1,169 +1,76 @@
-# hotel-ai-assistant
+# Hotel AI Assistant | 酒店 AI 智能助手
 
-An AI-powered hotel concierge with RAG, tool routing, streaming chat, and human approval for service requests.
+A hotel concierge with a shared Vue chat UI and **three alternative backends**: Java/LangChain4j, Python/LangGraph, and Go/CloudWeGo Eino. Run one backend at a time.
 
-酒店 AI 智能助手：支持酒店 FAQ、设施查询、餐厅与景点推荐、客房控制、送物与礼宾服务，以及人工确认（HITL）、挂起恢复和多轮对话。
+三套后端共用同一个 Vue 前端，支持酒店 FAQ、设施查询、餐厅与景点推荐、常识问答、客控、客房送物和礼宾服务。Python 与 Go 支持人工确认（HITL）、挂起与恢复；Go 另有操作级幂等、断线回查和本地操作记录。
 
----
+## Choose a Backend / 版本对比
 
-## 🌟 Project Overview / 项目概览
-
-Hotel AI Assistant is an AI dialogue system designed for hotel service scenarios.
-It supports users in obtaining restaurant recommendations, attraction information, frequently asked questions, room service, and concierge services through natural language.
-
-System Integration:
-- Enhanced generation of RAG retrieval based on Qdrant
-- Intent recognition and tool routing (FAQ / facilities / restaurants / attractions / guest room control / delivery / concierge)
-- Java, Python, and Go backends share the Vue frontend; start one backend at a time
-- Rich interactive frontend using Vue 3 + TypeScript
-
----
-
-Hotel AI Assistant 是面向酒店服务场景的 AI 对话系统。  
-支持用户通过自然语言获取餐厅推荐、景点信息、常见问题、客房服务及礼宾服务等能力。
-
-系统融合：
-- 基于 Qdrant 的 RAG 检索增强生成
-- 意图识别与工具路由（FAQ / 设施 / 餐厅 / 景点 / 客控 / 送物 / 礼宾）
-- Java、Python、Go 三套后端共用 Vue 前端，按需启动其中一套
-- Vue 3 + TypeScript 富交互前端
-
----
-
-## 🛠️ Tech Stack / 技术栈
-
-### Frontend / 前端
-- Vue 3 + TypeScript + Vite
-
-### Backend A — Java / 后端 A（LangChain4j）
-- Spring Boot 3.3.5 · Java 21
-- Spring Data JPA · PostgreSQL · Lombok
-- LangChain4j（AI 编排层）
-- Qdrant（向量数据库 · RAG）
-- Jina Embeddings v3
-
-### Backend B — Python / 后端 B（LangGraph）
-- Python 3.11+
-- FastAPI · uvicorn
-- LangGraph 0.2+（StateGraph · conditional edges · human-in-the-loop · checkpointer）
-- LangChain OpenAI-compatible（DeepSeek）
-- SQLAlchemy async · asyncpg
-- Qdrant async client
-
----
-
-### Backend C — Go / Go 后端（CloudWeGo Eino）
-- Eino graph, net/http SSE, PostgreSQL, Qdrant, and OpenAI-compatible model endpoints
-- [Go setup and API verification / Go 后端启动与验证](backend/backend-go/README.md)
-
-## 🔀 Backend Options / 后端架构
-
-All backends can serve the existing Vue frontend on port `8080`. Start one at a time. The Go backend implements the Python approval API; it does not read LangGraph's existing checkpoints.
-
-| Capability | Java | Python | Go |
+| Capability | Java / LangChain4j | Python / LangGraph | Go / CloudWeGo Eino |
 |---|---|---|---|
-| Orchestration | LangChain4j | LangGraph | CloudWeGo Eino |
-| SSE | Yes | Yes | Yes |
-| Human approval, pause and resume | No | Yes | Yes |
-| Conversation persistence | `chat_messages` | LangGraph checkpoints | PostgreSQL `go_chat_state` |
+| Stack | Java 21, Spring Boot, Spring Data JPA | Python 3.11+, FastAPI, LangGraph StateGraph | Go 1.25+, Eino graph, `net/http` |
+| Main distinction | Linear pipeline; optional client history; Java `seed` profile for building Qdrant collections | Native LangGraph interrupt/resume and PostgreSQL checkpointer | Eino workflow compatible with Python approval APIs, plus optional operation-level recovery |
+| Conversation storage | PostgreSQL `chat_messages`; writes are scheduled after SSE completion | LangGraph PostgreSQL checkpoints and threaded state | PostgreSQL `go_chat_state`; restores Go-created pending approvals |
+| Human approval for action intents | No; calls the local demo adapter directly | Yes; approval resumes tool execution, rejection skips it | Yes; same approval and polling APIs, with optional binding to a specific operation |
+| Request ID, idempotent replay, operation lookup | Not implemented | No operation-level API; pending status is per conversation | Optional `request_id`, operation-specific status, replayable results, and a local action ledger |
+| Qdrant connection | gRPC, usually `6334` | HTTP, set `QDRANT_PORT=6333` for a standard local instance | HTTP, defaults to `6333` via `QDRANT_URL` |
 
+- **Java**: the simplest workflow to inspect. The [Java pipeline](backend/backend-java/src/main/java/com/hotel/ai/service/agent/AgentPipeline.java) runs classify → tools → reply. The [Qdrant seeder](backend/backend-java/src/main/java/com/hotel/ai/service/tools/QdrantSeeder.java) builds hotel-specific collections in the `seed` profile.
+- **Python**: the reference implementation for human approval. The [LangGraph workflow](backend/backend-python/app/graph/pipeline.py) uses conditional routing and a persistent checkpoint to resume the pending action.
+- **Go**: use this version to exercise stateful recovery. It can also send recognized factual questions directly to the chat model and return a stored FAQ answer when generation is unavailable. See the [Go setup, HITL and recovery guide](backend/backend-go/README.md).
 
+The shared frontend and its core request formats are compatible; **stored conversations and pending approvals are not portable across backends**. Start a new conversation when switching. The existing Vue client polls session-level approval status. It does not yet send a stable `request_id` or use the Go operation lookup API automatically after a reconnect.
 
----
+## End-to-End Flow / 完整流程
 
-## ⚙️ Configuration / 配置
+1. **Check in / 入住会话:** Vue posts the hotel code, room number, and display name to `POST /api/session/init`. The backend validates the hotel and room against PostgreSQL and returns a session ID and the hotel's display configuration.
+2. **Send a turn / 发起对话:** Vue sends the session ID, hotel ID, and message to `POST /api/chat/stream`. The selected backend loads conversation context and classifies intent using local rules, with model fallback as needed.
+3. **Route / 工具路由:** FAQ and facilities read structured PostgreSQL data. Restaurants and attractions can combine Jina embeddings and Qdrant search with PostgreSQL metadata and reranking. General questions use the chat model without a state-changing operation.
+4. **Review actions / 人工确认:** Python and Go pause room control, delivery, and concierge requests before invoking the action adapter. Vue shows the pending state. A reviewer sends `POST /api/chat/approve`; approval runs the adapter, while rejection returns a cancellation message without running it. Vue polls `GET /api/session/pending/{session_id}` for the result. Java has no approval step.
+5. **Show the result / 流式显示:** Vue renders SSE text and metadata, including cards, traces, and follow-up suggestions. SSE transport does not mean the upstream model streams tokens directly to the browser. Pending approval and an external action taking effect are separate states.
 
-### Java（`application.yml`）
-```yaml
-spring.datasource.url: jdbc:postgresql://localhost:5432/hotel_ai
-qdrant.host: localhost
-qdrant.port: 6334
-qdrant.score-cutoff: 0.3
-```
-
-### Python（`.env`）
-```env
-DEEPSEEK_API_KEY=your_key
-DATABASE_URL=postgresql+asyncpg://user:password@localhost:5432/hotel_ai
-QDRANT_HOST=localhost
-QDRANT_PORT=6334
-QDRANT_SCORE_CUTOFF=0.3
-LANGGRAPH_CHECKPOINTER_URL=postgresql://user:password@localhost:5432/hotel_ai
-PORT=8080
-```
-
----
-
-## 🤖 Agent Pipeline / 智能体流程
-
-```
-用户输入
-   │
-   ▼
-Node 1: Intent Classification（意图识别）
-   规则匹配 → LLM fallback
-   │
-   ├─ 操作类（客控 / 送物 / 礼宾）
-   │      │
-   │      ▼  [Python / Go]
-   │   Human-in-the-loop（interrupt 挂起 · 等待确认）
-   │      │
-   ▼      ▼
-Node 2: Tool Execution（工具执行）
-   FAQ → PostgreSQL
-   设施 → PostgreSQL
-   餐厅 → Qdrant + PostgreSQL + Rerank
-   景点 → Qdrant RAG + PostgreSQL + Rerank
-   客控 / 送物 / 礼宾 → 本地操作适配器（未接真实酒店系统）
-   │
-   ▼
-Node 3: Response Generation（回复生成）
-   操作类 → 确认 / 拒绝模板
-   查询类 → LLM 结合 tool_results 生成
-```
-
-### Supported Intents / 支持的意图
-
-| Intent | 描述 | 示例 |
+| Request type | Example | Normal path |
 |---|---|---|
-| `faq` | 基础信息 | WiFi 密码、早餐时间、退房时间 |
-| `facilities` | 设施查询 | 泳池、健身房、SPA |
-| `restaurant` | 餐厅推荐 | 浪漫晚餐、家庭聚餐 |
-| `attractions` | 景点推荐 | 文化景点、自然公园 |
-| `room_control` | 客房控制 | 空调、灯光、窗帘、勿扰 |
-| `delivery` | 客房送物 | 毛巾、矿泉水、牙刷、送餐 |
-| `concierge` | 礼宾服务 | 叫醒、叫车、行李寄存、门票 |
-| `general` | 通用对话 | 其他问题，LLM 自由回答 |
+| General Q&A / 常识问答 | 天上有几个太阳？ | Chat model; no hotel tools or approval |
+| FAQ or facilities / 酒店信息 | 早餐几点开始？泳池在哪里？ | PostgreSQL lookup |
+| Recommendation / 餐厅和景点 | 推荐一家附近的餐厅 | Qdrant retrieval + PostgreSQL metadata |
+| Guest action / 客控、送物、礼宾 | 把空调调到 22 度、送两条毛巾、明早叫醒 | Demo adapter; Python and Go wait for approval first |
 
----
+**Demo boundaries / 当前边界:** The action adapters do not control real devices, dispatch staff, or schedule real wake-up calls. A Go action ledger entry records the local request, not real-world completion. The approval endpoint follows the demo API contract; do not expose it as a production staff authentication system. Go's replay and lookup apply to requests with stable operation identities, not a blanket exactly-once guarantee for external systems.
 
-## 📸 Screenshots / 项目截图
+## Run Locally / 本地启动
 
-**Index / 首页**  
-![Index](docs/screenshot/index.png)
+### 1. Prepare the services / 准备依赖
 
-**Room Control / 房间控制**  
-![Room Control](docs/screenshot/room_control.png)
+- **PostgreSQL:** Use an initialized hotel database. In a development environment with the local `db/postgres_schema.sql` and `db/postgres_data.sql`, apply the schema before the sample data. The repository ignores `db/`; these SQL files are not part of a fresh clone. For the repository-only frontend preview, use the mock server below.
+- **Chat model:** Configure the selected backend's chat endpoint, model, and credential. Go can also use a local Ollama model through its OpenAI-compatible endpoint. See the Go guide for the settings. Without a configured Go chat model, general Q&A reports that it is disabled instead of returning a generic system error.
+- **Semantic search:** Configure Jina embeddings and the hotel's Qdrant collections. Use matching embeddings for indexing and retrieval. Java reads the collection name from the hotel record; Python and Go look for `<hotel_id>_knowledge`.
 
-**Restaurant / 餐厅推荐**  
-![Restaurant](docs/screenshot/restaurant.png)  
-![Restaurant Romantic](docs/screenshot/restaurant-romantic.png)
+### 2. Start one backend / 选择一个后端
 
-**Attractions / 景点推荐**  
-![Attractions](docs/screenshot/attractions.png)
+| Backend | Configuration | Start command |
+|---|---|---|
+| Java | Use [`application-example.yml`](backend/backend-java/src/main/resources/application-example.yml) as a guide for Spring datasource, LangChain4j chat settings, Jina, and Qdrant. | From the repository root: `mvn -f backend/backend-java/pom.xml spring-boot:run` |
+| Python | From `backend/backend-python`, install `requirements.txt`, configure `.env` based on [`.env.example`](backend/backend-python/.env.example), set `LANGGRAPH_CHECKPOINTER_URL`, and use the Qdrant HTTP port. | From `backend/backend-python`: `python main.py` |
+| Go | Set `DATABASE_URL` and the model and Qdrant environment variables in the [Go guide](backend/backend-go/README.md). The database account needs the Go tables pre-provisioned or permission to create them. | From `backend/backend-go`: `go run .` |
 
-**Facilities / 酒店设施**  
-![Facilities](docs/screenshot/facilities.png)
+Verify schema compatibility when running Python against a local database: its [FAQ and restaurant queries](backend/backend-python/app/tools/db_tools.py) reference `faqs.sort_order` and `restaurants.price_level`. Go uses `faqs.priority` and `restaurants.price_range` from the local hotel schema.
 
-**Delivery / 客房服务**  
-![Delivery](docs/screenshot/delivery.png)  
-![Extra Bed](docs/screenshot/delivery-extra_bed.png)
+### 3. Start the shared frontend / 启动 Vue 前端
 
-**Concierge Wakeup / 礼宾叫醒**  
-![Concierge Wakeup](docs/screenshot/concierge-wakeup.png)
+```sh
+cd frontend
+npm ci
+npm run dev
+```
 
-**FAQ WiFi / 常见问题-网络**  
-![FAQ WiFi](docs/screenshot/faq-wifi.png)
+Open [http://localhost:5173](http://localhost:5173). Vite proxies `/api` to `http://localhost:8080` by default. For a backend on another port, set `VITE_API_BASE` before starting Vite. With the local seed data, the demo hotel code is `NEXSTAY` and room `1204`.
 
-**Human-in-the-loop (HITL) / 人工审批流程**  
-![Human in the loop](docs/screenshot/human-in.png)
+**Frontend-only preview / 无需后端预览:** Run `node mock-server.mjs` in `frontend`, then start Vite in a second terminal. The mock server uses port `8080` and demo responses; it is not a fourth application backend and does not exercise persistent approval or recovery.
+
+## Screenshots / 项目截图
+
+![Hotel check-in and chat entry](docs/screenshot/index.png)
+
+- Queries: [Hotel FAQ](docs/screenshot/faq-wifi.png), [facilities](docs/screenshot/facilities.png), [restaurants](docs/screenshot/restaurant.png), [romantic dinner](docs/screenshot/restaurant-romantic.png), [attractions](docs/screenshot/attractions.png).
+- Guest services: [Room control](docs/screenshot/room_control.png), [delivery](docs/screenshot/delivery.png), [extra bed](docs/screenshot/delivery-extra_bed.png), [wake-up](docs/screenshot/concierge-wakeup.png), [human approval](docs/screenshot/human-in.png).
