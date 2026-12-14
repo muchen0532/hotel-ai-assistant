@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/joho/godotenv"
 )
 
 func env(key string, def string) string {
@@ -21,6 +22,12 @@ func env(key string, def string) string {
 }
 
 func main() {
+	if err := godotenv.Load(); err != nil {
+		log.Printf("加载.env失败: %v", err)
+	}
+
+	log.Printf("DATABASE_URL已配置: %t", os.Getenv("DATABASE_URL") != "")
+
 	if err := serve(); err != nil {
 		log.Fatal(err)
 	}

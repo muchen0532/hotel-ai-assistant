@@ -5,6 +5,7 @@ go 1.25
 require (
 	github.com/cloudwego/eino v0.9.23
 	github.com/jackc/pgx/v5 v5.7.6
+	github.com/joho/godotenv v1.5.1
 )
 
 require (
