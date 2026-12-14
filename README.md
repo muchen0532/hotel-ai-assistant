@@ -178,23 +178,22 @@ Node 3: Response Generation（回复生成）
 **FAQ WiFi / 常见问题-网络**  
 ![FAQ WiFi](docs/screenshot/faq-wifi.png)
 
-**Human-in-the-loop (HITL) / 人工审批流程**  
-![Human in the loop](docs/screenshot/human-in.png)
+**Human-in-the-loop (HITL) / 人工审批流程**
 
 <details>
-<summary><strong>Go / Eino: Before and after approval / 人工确认前后</strong></summary>
+<summary><strong>Go: Before and after approval / 人工确认前后</strong></summary>
 
 1. **Waiting for approval / 等待确认:** The towel request is pending.
 
-   ![Go/Eino towel request waiting for approval](docs/screenshot/go-human-in-1.png)
+   ![Go towel request waiting for approval](docs/screenshot/go-human-in-1.png)
 
-2. **Approved (local demo) / 已确认（本地演示）:** The reply shows that the local delivery adapter ran.
+2. **Approved / 已确认:** The reply confirms the request, and the trace shows that the local delivery adapter ran.
 
-   ![Go/Eino towel request confirmed by the local demo adapter](docs/screenshot/go-human-in-2.png)
+   ![Go towel request approved](docs/screenshot/go-human-in-2.png)
 
 </details>
 
-**Go / Eino: Reconnect and idempotent retry / 断线回查与幂等重试**
+**Go: Reconnect and idempotent retry / 断线回查与幂等重试**
 
 ![After simulated approval response loss, Go retrieves the completed operation and returns the saved result on retry; PostgreSQL still has one local action record.](docs/screenshot/go-idempotent-retry.png)
 
