@@ -43,7 +43,8 @@
         <button
           v-if="!isAutoScrollEnabled && store.hasMessages"
           class="scroll-down-btn"
-          @click="scrollToBottom()"
+          @click="scrollToBottom"
+          aria-label="滚动到最新消息"
         >↓</button>
       </Transition>
     </div>
@@ -59,7 +60,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, toRef, onMounted } from 'vue'
 import { useChatStore } from '@/stores/chat'
 import { useAuthStore } from '@/stores/auth'
 import { useStream } from '@/composables/useStream'
@@ -80,12 +81,13 @@ const { logout } = useGuestAuth()
 
 const emit = defineEmits<{ (e: 'logout'): void }>()
 
-const { onScroll, scrollToBottom, isAutoScrollEnabled } =
-  useAutoScroll(ref(store.messages))
+const { containerRef, onScroll, scrollToBottom, resumeAutoScroll, isAutoScrollEnabled } =
+  useAutoScroll(toRef(store, 'messages'))
 
 const chatInputRef = ref<InstanceType<typeof ChatInput> | null>(null)
 
 async function handleSend(text: string) {
+  resumeAutoScroll()
   await stream(text)
 }
 
@@ -119,12 +121,12 @@ onMounted(() => {
 
 .messages {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 20px 18px;
   display: flex;
   flex-direction: column;
   gap: 18px;
-  scroll-behavior: smooth;
   scrollbar-width: thin;
   scrollbar-color: var(--border2, #4A4338) transparent;
 }
