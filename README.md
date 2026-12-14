@@ -180,3 +180,9 @@ Node 3: Response Generation（回复生成）
 
 **Human-in-the-loop (HITL) / 人工审批流程**  
 ![Human in the loop](docs/screenshot/human-in.png)
+
+**Go / Eino: Reconnect and idempotent retry / 断线回查与幂等重试**
+
+![After simulated approval response loss, Go retrieves the completed operation and returns the saved result on retry; PostgreSQL still has one local action record.](docs/screenshot/go-idempotent-retry.png)
+
+The integration test simulates a lost approval reply. Reconnecting and retrying the same operation returns its saved result without creating another local action record.
